@@ -1,0 +1,245 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Upstream WSO2 image
+    # (wso2/wso2mi on Docker
+    # Hub), version-pinned to
+    # the 4.7.0-alpine tag for
+    # amd64 and arm64 (verified
+    # from the Docker Hub API),
+    # not latest. The image is
+    # bundled unmodified. WSO2
+    # Micro Integrator is
+    # Apache-2.0 licensed
+    # (upstream LICENSE bundled
+    # verbatim as
+    # upstream-LICENSE.txt), and
+    # the WSO2 name is a
+    # trademark of its owner
+    # (see the .lang, disclosed
+    # in all 26 languages). It is
+    # an integration runtime
+    # (ESB) in one container,
+    # with no external database.
+    image: wso2/wso2mi:4.7.0-alpine
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # The app data folder's data/
+    # subfolder is mounted at
+    # /appdata and holds
+    # admin-password.txt (mode
+    # 600, generated randomly on
+    # first start; see below).
+    # Its api/, proxy-services/
+    # and carbonapps/ subfolders
+    # are mounted at the
+    # upstream Synapse artifact
+    # folders: put API or proxy
+    # service XML files in
+    # data/api/ or
+    # data/proxy-services/, or
+    # Carbon application (.car)
+    # files in data/carbonapps/,
+    # inside the app data
+    # folder. They are deployed
+    # at start and hot-deployed
+    # within seconds when added
+    # or changed while running
+    # (verified live). An empty
+    # folder is safe: first
+    # start seeds a sample
+    # health API (data/api/
+    # health.xml, GET /health)
+    # so the runtime answers
+    # immediately (verified
+    # live); delete or replace
+    # it as you like. Privacy:
+    # artifacts and the admin
+    # password stay in the app
+    # data folder, and deleting
+    # that folder deletes them.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/appdata
+      - /Volume1/DockerAppData/__APP_ID__/data/api:/home/wso2carbon/wso2mi-4.7.0/repository/deployment/server/synapse-configs/default/api
+      - /Volume1/DockerAppData/__APP_ID__/data/proxy-services:/home/wso2carbon/wso2mi-4.7.0/repository/deployment/server/synapse-configs/default/proxy-services
+      - /Volume1/DockerAppData/__APP_ID__/data/carbonapps:/home/wso2carbon/wso2mi-4.7.0/repository/deployment/server/carbonapps
+    # Integration HTTP port:
+    # http://<NAS>:18590/
+    # (8290 inside the
+    # container); the seeded
+    # sample answers at
+    # http://<NAS>:18590/health
+    # and your deployed APIs and
+    # proxy services answer on
+    # the same port. Only this
+    # one port is published.
+    # The upstream HTTPS (8253),
+    # internal API (9201) and
+    # management API (9164)
+    # listeners stay inside the
+    # container and are not
+    # reachable from the LAN
+    # (verified live: all four
+    # listen in the container,
+    # only 8290 is mapped). The
+    # management API is not
+    # enabled. Deployed
+    # artifacts have no sign-in
+    # unless you add security to
+    # them yourself, and the
+    # connection is plain HTTP,
+    # so use it only on a
+    # trusted LAN and never
+    # expose it to the internet
+    # (see the .lang, disclosed
+    # in all 26 languages). The
+    # upstream default admin
+    # password does not survive:
+    # on first start a random
+    # 48-character admin
+    # password is generated into
+    # data/admin-password.txt
+    # (mode 600) in the app data
+    # folder and applied to the
+    # super admin and internal
+    # API users on every start;
+    # no secret is written in
+    # this file (verified live:
+    # admin/admin is rejected
+    # with 401, the generated
+    # password is accepted).
+    ports:
+      - "18590:8290"
+    # No secret is written in
+    # this file. Third-party API
+    # disclosure: the runtime
+    # itself makes no outbound
+    # connections and sends no
+    # analytics or telemetry
+    # with the seeded sample
+    # API; integration artifacts
+    # you deploy may connect to
+    # whatever backends you
+    # configure in them, which
+    # is under your control
+    # (disclosed in the .lang in
+    # all 26 languages).
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+    # user: "0:0" is DELIBERATE
+    # for the entrypoint wrapper
+    # only: a freshly created,
+    # root-owned app data folder
+    # would otherwise be
+    # unwritable, so the wrapper
+    # generates the random admin
+    # password, seeds the sample
+    # health API, applies the
+    # password to the upstream
+    # config, hands the app data
+    # folder to the upstream
+    # user 10802, and then drops
+    # privileges with su; the
+    # server itself runs as the
+    # unprivileged upstream user
+    # wso2carbon (10802). This
+    # root exemption is
+    # disclosed in the .lang in
+    # all 26 languages. The
+    # wrapper also exports
+    # LD_LIBRARY_PATH for the
+    # bundled JDK so its
+    # launcher finds libjli.so
+    # even where /proc is not
+    # available (verified live:
+    # without it the JDK
+    # launcher fails and the
+    # server exits; with it the
+    # server starts normally).
+    user: "0:0"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        MI=/home/wso2carbon/wso2mi-4.7.0
+        mkdir -p /appdata/api /appdata/proxy-services /appdata/carbonapps
+        if [ ! -s /appdata/admin-password.txt ]; then
+          umask 077
+          od -An -N24 -tx1 /dev/urandom | tr -d ' \n' > /appdata/admin-password.txt
+          echo >> /appdata/admin-password.txt
+          umask 022
+        fi
+        chmod 600 /appdata/admin-password.txt
+        WSO2MI_ADMIN_PASSWORD=$(cat /appdata/admin-password.txt)
+        export WSO2MI_ADMIN_PASSWORD
+        if ! grep -q '^\[super_admin\]' "$MI/conf/deployment.toml"; then
+          cat >> "$MI/conf/deployment.toml" <<'TOML'
+
+        [super_admin]
+        username = "admin"
+        password = "$env{WSO2MI_ADMIN_PASSWORD}"
+
+        [[internal_apis.users]]
+        user.name = "admin"
+        user.password = "$env{WSO2MI_ADMIN_PASSWORD}"
+        TOML
+        fi
+        sed -i "s|<Password>admin</Password>|<Password>$WSO2MI_ADMIN_PASSWORD</Password>|" "$MI/conf/user-mgt.xml"
+        sed -i "s|<password>admin</password>|<password>$WSO2MI_ADMIN_PASSWORD</password>|" "$MI/conf/internal-apis.xml"
+        API_DIR="$MI/repository/deployment/server/synapse-configs/default/api"
+        mkdir -p "$API_DIR"
+        if [ ! -f "$API_DIR/health.xml" ]; then
+          cat > "$API_DIR/health.xml" <<'XML'
+        <?xml version="1.0" encoding="UTF-8"?>
+        <api xmlns="http://ws.apache.org/ns/synapse" name="HealthAPI" context="/health">
+            <resource methods="GET" protocol="http">
+                <inSequence>
+                    <payloadFactory media-type="json">
+                        <format>{"status":"ok","service":"WSO2 Micro Integrator","version":"4.7.0"}</format>
+                        <args/>
+                    </payloadFactory>
+                    <respond/>
+                </inSequence>
+                <outSequence/>
+                <faultSequence/>
+            </resource>
+        </api>
+        XML
+        fi
+        chown -R 10802:10802 /appdata || true
+        chmod 600 /appdata/admin-password.txt
+        chown 10802:10802 "$MI/conf/deployment.toml" "$MI/conf/user-mgt.xml" "$MI/conf/internal-apis.xml" || true
+        export LD_LIBRARY_PATH=/opt/java/openjdk/lib:/opt/java/openjdk/lib/server
+        exec su -m -s /bin/sh wso2carbon -c 'exec sh /home/wso2carbon/docker-entrypoint.sh'
+    # Healthcheck: the seeded
+    # sample health API must
+    # answer on loopback. The
+    # image ships busybox wget
+    # (verified live: exit 0 on
+    # /health, exit 1 on a 404
+    # path). Proxy variables are
+    # unset first so the probe
+    # always goes directly to
+    # loopback. If you delete
+    # the seeded health.xml,
+    # keep an API answering GET
+    # /health or the app will
+    # report unhealthy. The
+    # server takes about 20-35
+    # seconds to start, longer
+    # under load (verified
+    # live), hence the
+    # 180 second start period.
+    healthcheck:
+      test: ["CMD-SHELL", "unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY; wget -q -O /dev/null http://127.0.0.1:8290/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 180s
+
+x-app-meta:
+  web:
+    port: 18590
+    protocol: http

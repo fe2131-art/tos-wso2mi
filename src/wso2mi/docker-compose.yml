@@ -127,27 +127,19 @@ services:
     # all 26 languages).
     environment:
       - TZ=${TZ:-Asia/Shanghai}
-    # user: "0:0" is DELIBERATE
-    # for the entrypoint wrapper
-    # only: a freshly created,
-    # root-owned app data folder
-    # would otherwise be
-    # unwritable, so the wrapper
-    # generates the random admin
-    # password, seeds the sample
-    # health API, applies the
+    # Non-root (V1 rectification):
+    # the wrapper generates the
+    # random admin password,
+    # seeds the sample health
+    # API and applies the
     # password to the upstream
-    # config, hands the app data
-    # folder to the upstream
-    # user 10802, and then drops
-    # privileges with su; the
-    # server itself runs as the
-    # unprivileged upstream user
-    # wso2carbon (10802). This
-    # root exemption is
-    # disclosed in the .lang in
-    # all 26 languages. The
-    # wrapper also exports
+    # config (files owned by
+    # the upstream user), and
+    # the server itself runs as
+    # the unprivileged upstream
+    # user wso2carbon (10802),
+    # never as root. The wrapper
+    # also exports
     # LD_LIBRARY_PATH for the
     # bundled JDK so its
     # launcher finds libjli.so
@@ -157,7 +149,7 @@ services:
     # launcher fails and the
     # server exits; with it the
     # server starts normally).
-    user: "0:0"
+    user: "10802:10802"
     entrypoint:
       - /bin/sh
       - -c
@@ -174,24 +166,24 @@ services:
         chmod 600 /appdata/admin-password.txt
         WSO2MI_ADMIN_PASSWORD=$(cat /appdata/admin-password.txt)
         export WSO2MI_ADMIN_PASSWORD
-        if ! grep -q '^\[super_admin\]' "$MI/conf/deployment.toml"; then
-          cat >> "$MI/conf/deployment.toml" <<'TOML'
+        if ! grep -q '^\[super_admin\]' "$$MI/conf/deployment.toml"; then
+          cat >> "$$MI/conf/deployment.toml" <<'TOML'
 
         [super_admin]
         username = "admin"
-        password = "$env{WSO2MI_ADMIN_PASSWORD}"
+        password = "$$env{WSO2MI_ADMIN_PASSWORD}"
 
         [[internal_apis.users]]
         user.name = "admin"
-        user.password = "$env{WSO2MI_ADMIN_PASSWORD}"
+        user.password = "$$env{WSO2MI_ADMIN_PASSWORD}"
         TOML
         fi
-        sed -i "s|<Password>admin</Password>|<Password>$WSO2MI_ADMIN_PASSWORD</Password>|" "$MI/conf/user-mgt.xml"
-        sed -i "s|<password>admin</password>|<password>$WSO2MI_ADMIN_PASSWORD</password>|" "$MI/conf/internal-apis.xml"
-        API_DIR="$MI/repository/deployment/server/synapse-configs/default/api"
-        mkdir -p "$API_DIR"
-        if [ ! -f "$API_DIR/health.xml" ]; then
-          cat > "$API_DIR/health.xml" <<'XML'
+        sed -i "s|<Password>admin</Password>|<Password>$$WSO2MI_ADMIN_PASSWORD</Password>|" "$$MI/conf/user-mgt.xml"
+        sed -i "s|<password>admin</password>|<password>$$WSO2MI_ADMIN_PASSWORD</password>|" "$$MI/conf/internal-apis.xml"
+        API_DIR="$$MI/repository/deployment/server/synapse-configs/default/api"
+        mkdir -p "$$API_DIR"
+        if [ ! -f "$$API_DIR/health.xml" ]; then
+          cat > "$$API_DIR/health.xml" <<'XML'
         <?xml version="1.0" encoding="UTF-8"?>
         <api xmlns="http://ws.apache.org/ns/synapse" name="HealthAPI" context="/health">
             <resource methods="GET" protocol="http">
@@ -208,11 +200,9 @@ services:
         </api>
         XML
         fi
-        chown -R 10802:10802 /appdata || true
         chmod 600 /appdata/admin-password.txt
-        chown 10802:10802 "$MI/conf/deployment.toml" "$MI/conf/user-mgt.xml" "$MI/conf/internal-apis.xml" || true
         export LD_LIBRARY_PATH=/opt/java/openjdk/lib:/opt/java/openjdk/lib/server
-        exec su -m -s /bin/sh wso2carbon -c 'exec sh /home/wso2carbon/docker-entrypoint.sh'
+        exec sh /home/wso2carbon/docker-entrypoint.sh
     # Healthcheck: the seeded
     # sample health API must
     # answer on loopback. The
